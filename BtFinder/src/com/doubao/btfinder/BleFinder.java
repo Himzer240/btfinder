@@ -35,7 +35,7 @@ public class BleFinder {
     private static int mode = MODE_BALANCE;
     public static final float DEFAULT_A = -59f;  // 1 米处的默认 RSSI
     private static float calibA = DEFAULT_A;     // 校准后的 1 米 RSSI
-    private static final float N = 2.0f;  // 环境衰减系数
+    private static final float N = 2.6f;  // 环境衰减系数（2.0 太乐观，测出来偏大）
 
     public static class Dev {
         public String addr;
@@ -56,6 +56,12 @@ public class BleFinder {
     public static volatile boolean scanning;
     public static volatile String selected;
 
+    private static Context app;
+    private static android.content.SharedPreferences sp;
+    private static final java.util.Set<String> favs = new java.util.HashSet<>();
+    private static android.content.BroadcastReceiver rx;
+    private static boolean rxOn;
+
     private static BluetoothLeScanner scanner;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Runnable onChange;
@@ -66,6 +72,114 @@ public class BleFinder {
 
     private static void notifyChange() {
         if (onChange != null) onChange.run();
+    }
+
+    public static void init(Context c) {
+        if (app == null) {
+            app = c.getApplicationContext();
+            sp = app.getSharedPreferences("finder", Context.MODE_PRIVATE);
+            favs.clear();
+            favs.addAll(sp.getStringSet("fav", new java.util.HashSet<String>()));
+        }
+    }
+
+    public static boolean isFav(String addr) {
+        return addr != null && favs.contains(addr);
+    }
+
+    public static boolean toggleFav(String addr) {
+        if (addr == null) return false;
+        boolean now;
+        if (favs.contains(addr)) {
+            favs.remove(addr);
+            now = false;
+        } else {
+            favs.add(addr);
+            now = true;
+        }
+        try {
+            sp.edit().putStringSet("fav", new java.util.HashSet<>(favs)).apply();
+        } catch (Throwable ignored) {
+        }
+        return now;
+    }
+
+    /** 经典蓝牙（不是 BLE）的设备只能靠系统发现来拿信号，手表经常只在这里出现 */
+    private static void startClassic() {
+        BluetoothAdapter a = adapter(app);
+        if (a == null) return;
+        if (rx == null) {
+            rx = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, android.content.Intent it) {
+                    if (it == null) return;
+                    String act = it.getAction();
+                    if (BluetoothDevice.ACTION_FOUND.equals(act)) {
+                        BluetoothDevice dev = it.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                        short rssi = it.getShortExtra(BluetoothDevice.EXTRA_RSSI, (short) -127);
+                        if (dev == null) return;
+                        String name = null;
+                        try {
+                            name = dev.getName();
+                        } catch (Throwable ignored) {
+                        }
+                        String addr = dev.getAddress();
+                        if (addr == null) return;
+                        if (name == null || name.trim().isEmpty()) {
+                            name = "未命名设备 " + addr.substring(Math.max(0, addr.length() - 5));
+                        }
+                        update(addr, name, rssi);
+                    } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(act)) {
+                        if (scanning) {
+                            main.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    BluetoothAdapter a2 = adapter(app);
+                                    try {
+                                        if (scanning && a2 != null && a2.isEnabled()) a2.startDiscovery();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }, 800);
+                        }
+                    }
+                }
+            };
+        }
+        if (!rxOn) {
+            android.content.IntentFilter f = new android.content.IntentFilter();
+            f.addAction(BluetoothDevice.ACTION_FOUND);
+            f.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    app.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(rx, f);
+                }
+                rxOn = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            a.cancelDiscovery();
+            a.startDiscovery();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void stopClassic() {
+        try {
+            BluetoothAdapter a = adapter(app);
+            if (a != null) a.cancelDiscovery();
+        } catch (Throwable ignored) {
+        }
+        if (rxOn) {
+            try {
+                app.unregisterReceiver(rx);
+            } catch (Throwable ignored) {
+            }
+            rxOn = false;
+        }
     }
 
     public static int getMode() {
@@ -156,6 +270,7 @@ public class BleFinder {
             scanner.startScan(null, st, cb);
         } catch (Throwable ignored) {
         }
+        startClassic();
     }
 
     public static void stop() {
@@ -164,6 +279,7 @@ public class BleFinder {
             if (scanner != null) scanner.stopScan(cb);
         } catch (Throwable ignored) {
         }
+        stopClassic();
     }
 
     private static final ScanCallback cb = new ScanCallback() {
@@ -234,7 +350,7 @@ public class BleFinder {
     public static double distance(float smoothRssi) {
         double d = Math.pow(10, (calibA - smoothRssi) / (10 * N));
         if (d < 0.2) d = 0.2;
-        if (d > 60) d = 60;
+        if (d > 30) d = 30;
         return d;
     }
 

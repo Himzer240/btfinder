@@ -1,7 +1,7 @@
 {
-  "version": "1.1",
-  "versionCode": 2,
-  "versionName": "1.1",
-  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.1.apk",
-  "notes": "1. 详情页新增「恢复蓝牙默认测距」，校准后能一键改回 -59 dBm ≈ 1 米\n2. 校准状态会标明（默认 / 已校准）"
+  "version": "1.2",
+  "versionCode": 3,
+  "versionName": "1.2",
+  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.2.apk",
+  "notes": "1. 新增收藏：点 ☆ 收藏后置顶、变青色高亮，没信号也留在顶部\n2. 同时扫描经典蓝牙，之前看不到的手表/耳机现在能扫到\n3. 距离换算系数改成 2.6，之前的数字明显偏大（教室对角被算成 24 米）"
 }

@@ -20,6 +20,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +45,8 @@ public class FinderActivity extends Activity {
     private View[] bars = new View[5];
 
     private String curAddr;
+    private String lastSig = "";
+    private TextView detailStar;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         @Override
@@ -56,6 +60,7 @@ public class FinderActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         d = getResources().getDisplayMetrics().density;
+        BleFinder.init(this);
 
         FrameLayout rootView = new FrameLayout(this);
         rootView.setBackgroundColor(Color.parseColor("#0B0F12"));
@@ -139,7 +144,7 @@ public class FinderActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (52 * d)));
 
         txtHint = new TextView(this);
-        txtHint.setText("扫到后点哪台就对着哪台找。距离是信号估的，只适合几米内。");
+        txtHint.setText("BLE 和经典蓝牙都扫。扫到后点哪台就对着哪台找；点右边的 ★ 收藏，收藏的会置顶。距离是信号估的，误差大。");
         txtHint.setTextSize(12);
         txtHint.setTextColor(Color.parseColor("#5F6E76"));
         txtHint.setLineSpacing(0, 1.3f);
@@ -157,21 +162,24 @@ public class FinderActivity extends Activity {
     }
 
     private void addRow(final BleFinder.Dev dev) {
+        final boolean fav = BleFinder.isFav(dev.addr);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor("#141B20"));
+        g.setColor(Color.parseColor(fav ? "#152A2E" : "#141B20"));
         g.setCornerRadius(12 * d);
+        if (fav) g.setStroke((int) (1.2f * d), Color.parseColor("#2F6D6A"));
         row.setBackground(g);
-        row.setPadding((int) (14 * d), (int) (11 * d), (int) (14 * d), (int) (11 * d));
+        row.setPadding((int) (14 * d), (int) (11 * d), (int) (10 * d), (int) (11 * d));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView nm = new TextView(this);
         nm.setText(dev.name);
         nm.setTextSize(15);
-        nm.setTextColor(Color.parseColor("#E8EEF1"));
+        nm.setTextColor(Color.parseColor(fav ? "#7FE3C4" : "#E8EEF1"));
+        nm.setTypeface(fav ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         col.addView(nm);
         TextView sub = new TextView(this);
         sub.setText(dev.addr + "   " + dev.rssi + " dBm");
@@ -187,6 +195,21 @@ public class FinderActivity extends Activity {
         dist.setTextColor(Color.parseColor("#5BD6A2"));
         row.addView(dist);
 
+        TextView star = new TextView(this);
+        star.setText(fav ? "★" : "☆");
+        star.setTextSize(22);
+        star.setTextColor(Color.parseColor(fav ? "#E8C15B" : "#4A5A63"));
+        star.setPadding((int) (12 * d), 0, (int) (4 * d), 0);
+        star.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.toggleFav(dev.addr);
+                lastSig = "";
+                refresh();
+            }
+        });
+        row.addView(star);
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = (int) (8 * d);
@@ -199,6 +222,13 @@ public class FinderActivity extends Activity {
             }
         });
         rows.put(dev.addr, new Object[]{row, nm, sub, dist});
+    }
+
+    /** 收藏置顶，其余按距离从近到远 */
+    private void rebuildList(List<BleFinder.Dev> list) {
+        devList.removeAllViews();
+        rows.clear();
+        for (BleFinder.Dev dv : list) addRow(dv);
     }
 
     // ---------------- 详情 ----------------
@@ -237,6 +267,23 @@ public class FinderActivity extends Activity {
         txtName.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(txtName, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        detailStar = new TextView(this);
+        detailStar.setText("☆");
+        detailStar.setTextSize(24);
+        detailStar.setTextColor(Color.parseColor("#4A5A63"));
+        detailStar.setPadding((int) (10 * d), 0, (int) (6 * d), 0);
+        detailStar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (curAddr == null) return;
+                boolean now = BleFinder.toggleFav(curAddr);
+                detailStar.setText(now ? "★" : "☆");
+                detailStar.setTextColor(Color.parseColor(now ? "#E8C15B" : "#4A5A63"));
+                lastSig = "";
+            }
+        });
+        head.addView(detailStar);
         box.addView(head, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d)));
 
@@ -436,6 +483,11 @@ public class FinderActivity extends Activity {
         curAddr = addr;
         BleFinder.Dev dv = BleFinder.devs.get(addr);
         txtName.setText(dv == null ? addr : dv.name);
+        boolean fav = BleFinder.isFav(addr);
+        if (detailStar != null) {
+            detailStar.setText(fav ? "★" : "☆");
+            detailStar.setTextColor(Color.parseColor(fav ? "#E8C15B" : "#4A5A63"));
+        }
         homePane.setVisibility(View.GONE);
         detailPane.setVisibility(View.VISIBLE);
         renderMode();
@@ -474,19 +526,51 @@ public class FinderActivity extends Activity {
     }
 
     private void refresh() {
+        final long now0 = System.currentTimeMillis();
         if (homePane.getVisibility() == View.VISIBLE) {
             long now = System.currentTimeMillis();
+            List<BleFinder.Dev> list = new ArrayList<>();
             for (BleFinder.Dev dv : new ArrayList<>(BleFinder.devs.values())) {
-                if (now - dv.lastSeen > 20000) continue;
+                boolean fav = BleFinder.isFav(dv.addr);
+                // 收藏的即使没信号也留在列表里
+                if (!fav && now - dv.lastSeen > 20000) continue;
+                list.add(dv);
+            }
+            Collections.sort(list, new Comparator<BleFinder.Dev>() {
+                @Override
+                public int compare(BleFinder.Dev a, BleFinder.Dev b) {
+                    boolean fa = BleFinder.isFav(a.addr);
+                    boolean fb = BleFinder.isFav(b.addr);
+                    if (fa != fb) return fa ? -1 : 1;
+                    boolean la = now0 - a.lastSeen < 6000;
+                    boolean lb = now0 - b.lastSeen < 6000;
+                    if (la != lb) return la ? -1 : 1;
+                    return Double.compare(a.distance, b.distance);
+                }
+            });
+            StringBuilder sb = new StringBuilder();
+            for (BleFinder.Dev dv : list) {
+                sb.append(dv.addr).append(BleFinder.isFav(dv.addr) ? "F" : "-").append('|');
+            }
+            String sig = sb.toString();
+            if (!sig.equals(lastSig)) {
+                lastSig = sig;
+                rebuildList(list);
+            }
+            for (BleFinder.Dev dv : list) {
                 Object[] r = rows.get(dv.addr);
-                if (r == null) {
-                    addRow(dv);
-                } else {
-                    ((TextView) r[2]).setText(dv.addr + "   " + dv.rssi + " dBm");
-                    TextView dist = (TextView) r[3];
+                if (r == null) continue;
+                boolean alive = now - dv.lastSeen < 6000;
+                ((TextView) r[2]).setText(alive ? (dv.addr + "   " + dv.rssi + " dBm")
+                        : (dv.addr + "   无信号"));
+                TextView dist = (TextView) r[3];
+                if (alive) {
                     dist.setText(BleFinder.distanceText(dv.distance) + " m");
                     double dd = dv.distance;
-                    dist.setTextColor(Color.parseColor(dd < 2 ? "#5BD6A2" : dd < 6 ? "#E8C15B" : "#F0A35E"));
+                    dist.setTextColor(Color.parseColor(dd < 1.5 ? "#5BD6A2" : dd < 4 ? "#E8C15B" : "#F0A35E"));
+                } else {
+                    dist.setText("--");
+                    dist.setTextColor(Color.parseColor("#5F6E76"));
                 }
             }
             if (BleFinder.scanning && BleFinder.devs.isEmpty()) {
