@@ -1,0 +1,536 @@
+package com.doubao.btfinder;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** 蓝牙寻物：扫到任意蓝牙设备后，用信号强弱估距离，精细度可调 */
+public class FinderActivity extends Activity {
+
+    private float d;
+
+    // 首页
+    private LinearLayout homePane, devList;
+    private TextView txtHint, txtState;
+    private Button btnScan;
+    private final Map<String, Object[]> rows = new HashMap<>();
+
+    // 详情
+    private LinearLayout detailPane;
+    private TextView txtName, txtDist, txtUnit, txtZone, txtRssi, txtTrend, txtMin, txtCalib, txtSig;
+    private TextView btnFast, btnBalance, btnSteady;
+    private View[] bars = new View[5];
+
+    private String curAddr;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            refresh();
+            h.postDelayed(this, 400);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        d = getResources().getDisplayMetrics().density;
+
+        FrameLayout rootView = new FrameLayout(this);
+        rootView.setBackgroundColor(Color.parseColor("#0B0F12"));
+        rootView.addView(buildHome());
+        rootView.addView(buildDetail());
+        setContentView(rootView);
+        showHome();
+
+        BleFinder.setOnChange(new Runnable() {
+            @Override
+            public void run() {
+                h.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        refresh();
+                    }
+                });
+            }
+        });
+
+        String[] miss = BleFinder.missingPermissions(this);
+        if (miss.length > 0 && Build.VERSION.SDK_INT >= 23) requestPermissions(miss, 1001);
+    }
+
+    // ---------------- 首页 ----------------
+    private View buildHome() {
+        homePane = new LinearLayout(this);
+        homePane.setOrientation(LinearLayout.VERTICAL);
+
+        ScrollView sc = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * d);
+        box.setPadding(pad, (int) (32 * d), pad, pad);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("蓝牙寻物");
+        title.setTextSize(26);
+        title.setTextColor(Color.parseColor("#F2F6F8"));
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView upd = new TextView(this);
+        upd.setText("检查更新");
+        upd.setTextSize(13);
+        upd.setTextColor(Color.parseColor("#5BA8D6"));
+        upd.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        upd.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                UpdateChecker.prompt(FinderActivity.this);
+            }
+        });
+        head.addView(upd);
+        box.addView(head, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (52 * d)));
+
+        txtState = new TextView(this);
+        txtState.setText("没在扫描");
+        txtState.setTextSize(12);
+        txtState.setTextColor(Color.parseColor("#F0A35E"));
+        txtState.setPadding(0, 0, 0, (int) (10 * d));
+        box.addView(txtState);
+
+        btnScan = new Button(this);
+        btnScan.setText("开始扫描附近蓝牙");
+        btnScan.setAllCaps(false);
+        btnScan.setTextSize(16);
+        btnScan.setTextColor(Color.WHITE);
+        btnScan.setBackground(round("#1098AD"));
+        btnScan.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleScan();
+            }
+        });
+        box.addView(btnScan, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (52 * d)));
+
+        txtHint = new TextView(this);
+        txtHint.setText("扫到后点哪台就对着哪台找。距离是信号估的，只适合几米内。");
+        txtHint.setTextSize(12);
+        txtHint.setTextColor(Color.parseColor("#5F6E76"));
+        txtHint.setLineSpacing(0, 1.3f);
+        txtHint.setPadding((int) (2 * d), (int) (10 * d), 0, (int) (6 * d));
+        box.addView(txtHint);
+
+        devList = new LinearLayout(this);
+        devList.setOrientation(LinearLayout.VERTICAL);
+        box.addView(devList);
+
+        sc.addView(box);
+        homePane.addView(sc, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        return homePane;
+    }
+
+    private void addRow(final BleFinder.Dev dev) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#141B20"));
+        g.setCornerRadius(12 * d);
+        row.setBackground(g);
+        row.setPadding((int) (14 * d), (int) (11 * d), (int) (14 * d), (int) (11 * d));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView nm = new TextView(this);
+        nm.setText(dev.name);
+        nm.setTextSize(15);
+        nm.setTextColor(Color.parseColor("#E8EEF1"));
+        col.addView(nm);
+        TextView sub = new TextView(this);
+        sub.setText(dev.addr + "   " + dev.rssi + " dBm");
+        sub.setTextSize(11);
+        sub.setTextColor(Color.parseColor("#6F7F88"));
+        col.addView(sub);
+        row.addView(col, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView dist = new TextView(this);
+        dist.setTextSize(17);
+        dist.setTypeface(Typeface.DEFAULT_BOLD);
+        dist.setTextColor(Color.parseColor("#5BD6A2"));
+        row.addView(dist);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (8 * d);
+        devList.addView(row, lp);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDetail(dev.addr);
+            }
+        });
+        rows.put(dev.addr, new Object[]{row, nm, sub, dist});
+    }
+
+    // ---------------- 详情 ----------------
+    private View buildDetail() {
+        detailPane = new LinearLayout(this);
+        detailPane.setOrientation(LinearLayout.VERTICAL);
+        detailPane.setVisibility(View.GONE);
+
+        ScrollView sc = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * d);
+        box.setPadding(pad, (int) (32 * d), pad, pad);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("‹ 返回");
+        back.setTextSize(15);
+        back.setTextColor(Color.parseColor("#5BA8D6"));
+        back.setPadding(0, (int) (6 * d), (int) (16 * d), (int) (6 * d));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curAddr = null;
+                showHome();
+            }
+        });
+        head.addView(back);
+
+        txtName = new TextView(this);
+        txtName.setText("设备");
+        txtName.setTextSize(17);
+        txtName.setTextColor(Color.parseColor("#E8EEF1"));
+        txtName.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(txtName, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(head, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d)));
+
+        // 距离大数字
+        LinearLayout numRow = new LinearLayout(this);
+        numRow.setOrientation(LinearLayout.HORIZONTAL);
+        numRow.setGravity(Gravity.BOTTOM);
+        txtDist = new TextView(this);
+        txtDist.setText("--");
+        txtDist.setTextSize(78);
+        txtDist.setTypeface(Typeface.DEFAULT_BOLD);
+        txtDist.setTextColor(Color.parseColor("#5BD6A2"));
+        numRow.addView(txtDist);
+        txtUnit = new TextView(this);
+        txtUnit.setText(" 米");
+        txtUnit.setTextSize(20);
+        txtUnit.setTextColor(Color.parseColor("#7C8A92"));
+        txtUnit.setPadding(0, 0, 0, (int) (16 * d));
+        numRow.addView(txtUnit);
+        box.addView(numRow);
+
+        txtZone = new TextView(this);
+        txtZone.setText("等信号");
+        txtZone.setTextSize(16);
+        txtZone.setTextColor(Color.parseColor("#8A99A1"));
+        txtZone.setPadding(0, 0, 0, (int) (10 * d));
+        box.addView(txtZone);
+
+        // 信号格
+        LinearLayout sigRow = new LinearLayout(this);
+        sigRow.setOrientation(LinearLayout.HORIZONTAL);
+        sigRow.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < 5; i++) {
+            View b = new View(this);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#1E2A31"));
+            bg.setCornerRadius(4 * d);
+            b.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    (int) (26 * d), (int) ((12 + i * 6) * d));
+            lp.rightMargin = (int) (6 * d);
+            sigRow.addView(b, lp);
+            bars[i] = b;
+        }
+        txtSig = new TextView(this);
+        txtSig.setText("- dBm");
+        txtSig.setTextSize(13);
+        txtSig.setTextColor(Color.parseColor("#7C8A92"));
+        txtSig.setPadding((int) (10 * d), 0, 0, 0);
+        sigRow.addView(txtSig);
+        box.addView(sigRow);
+
+        txtTrend = new TextView(this);
+        txtTrend.setText("· 力度不变");
+        txtTrend.setTextSize(15);
+        txtTrend.setTextColor(Color.parseColor("#8A99A1"));
+        txtTrend.setPadding(0, (int) (12 * d), 0, 0);
+        box.addView(txtTrend);
+
+        txtMin = new TextView(this);
+        txtMin.setText("最近到过 -- 米");
+        txtMin.setTextSize(12);
+        txtMin.setTextColor(Color.parseColor("#6F7F88"));
+        txtMin.setPadding(0, (int) (6 * d), 0, (int) (14 * d));
+        box.addView(txtMin);
+
+        // 精细度
+        TextView lb = new TextView(this);
+        lb.setText("精细度");
+        lb.setTextSize(13);
+        lb.setTextColor(Color.parseColor("#8A99A1"));
+        box.addView(lb);
+
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setPadding(0, (int) (8 * d), 0, (int) (4 * d));
+        btnFast = segBtn("快速", BleFinder.MODE_FAST);
+        btnBalance = segBtn("平衡", BleFinder.MODE_BALANCE);
+        btnSteady = segBtn("稳定", BleFinder.MODE_STEADY);
+        seg.addView(btnFast, weight());
+        seg.addView(btnBalance, weight());
+        seg.addView(btnSteady, weight());
+        box.addView(seg);
+
+        TextView segHint = new TextView(this);
+        segHint.setText("快速：反应快但数字跳　稳定：数字稳但慢半拍");
+        segHint.setTextSize(11);
+        segHint.setTextColor(Color.parseColor("#5F6E76"));
+        segHint.setPadding(0, (int) (2 * d), 0, (int) (14 * d));
+        box.addView(segHint);
+
+        // 校准
+        Button cal = new Button(this);
+        cal.setText("校准：我现在离它 1 米");
+        cal.setAllCaps(false);
+        cal.setTextSize(15);
+        cal.setTextColor(Color.WHITE);
+        cal.setBackground(round("#1B252B"));
+        cal.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.Dev dv = BleFinder.devs.get(curAddr);
+                if (dv == null) return;
+                BleFinder.calibrateOneMeter(dv.smooth);
+                txtCalib.setText(String.format(Locale.CHINA,
+                        "已把 %d dBm 当作 1 米，距离会重新换算", (int) dv.smooth));
+                Toast.makeText(FinderActivity.this, "校准完成", Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(cal, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d)));
+
+        txtCalib = new TextView(this);
+        txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算", (int) BleFinder.getCalib()));
+        txtCalib.setTextSize(11);
+        txtCalib.setTextColor(Color.parseColor("#5F6E76"));
+        txtCalib.setPadding(0, (int) (8 * d), 0, (int) (14 * d));
+        box.addView(txtCalib);
+
+        TextView note = new TextView(this);
+        note.setText("说明：只有一部手机，测不出对方在哪个方向，所以这里不报方位，"
+                + "改用「正在靠近 / 正在远离」告诉你走对没走对。"
+                + "墙、身体、手挡天线都会让数字变大。");
+        note.setTextSize(12);
+        note.setTextColor(Color.parseColor("#5F6E76"));
+        note.setLineSpacing(0, 1.35f);
+        box.addView(note);
+
+        sc.addView(box);
+        detailPane.addView(sc, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        return detailPane;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = (int) (6 * d);
+        return lp;
+    }
+
+    private TextView segBtn(String text, final int mode) {
+        final TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(14);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, (int) (10 * d), 0, (int) (10 * d));
+        t.setBackground(round("#151D22"));
+        t.setTextColor(Color.parseColor("#8A99A1"));
+        t.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.setMode(mode);
+                renderMode();
+            }
+        });
+        return t;
+    }
+
+    private void renderMode() {
+        TextView[] all = {btnFast, btnBalance, btnSteady};
+        int[] modes = {BleFinder.MODE_FAST, BleFinder.MODE_BALANCE, BleFinder.MODE_STEADY};
+        for (int i = 0; i < all.length; i++) {
+            boolean on = BleFinder.getMode() == modes[i];
+            all[i].setBackground(round(on ? "#1098AD" : "#151D22"));
+            all[i].setTextColor(Color.parseColor(on ? "#FFFFFF" : "#8A99A1"));
+        }
+    }
+
+    private void openDetail(String addr) {
+        curAddr = addr;
+        BleFinder.Dev dv = BleFinder.devs.get(addr);
+        txtName.setText(dv == null ? addr : dv.name);
+        homePane.setVisibility(View.GONE);
+        detailPane.setVisibility(View.VISIBLE);
+        renderMode();
+    }
+
+    private void showHome() {
+        detailPane.setVisibility(View.GONE);
+        homePane.setVisibility(View.VISIBLE);
+    }
+
+    private void toggleScan() {
+        if (BleFinder.scanning) {
+            BleFinder.stop();
+            btnScan.setText("开始扫描附近蓝牙");
+            btnScan.setBackground(round("#1098AD"));
+            txtState.setText("已停止扫描");
+            txtState.setTextColor(Color.parseColor("#8A99A1"));
+            return;
+        }
+        String[] miss = BleFinder.missingPermissions(this);
+        if (miss.length > 0) {
+            if (Build.VERSION.SDK_INT >= 23) requestPermissions(miss, 1001);
+            return;
+        }
+        if (!BleFinder.ready(this)) {
+            Toast.makeText(this, "先打开手机蓝牙", Toast.LENGTH_LONG).show();
+            return;
+        }
+        devList.removeAllViews();
+        rows.clear();
+        txtState.setText("正在扫描…（设备越多越慢，等它自己冒出来）");
+        txtState.setTextColor(Color.parseColor("#5BD6A2"));
+        btnScan.setText("停止扫描");
+        btnScan.setBackground(round("#1B252B"));
+        BleFinder.start(this);
+    }
+
+    private void refresh() {
+        if (homePane.getVisibility() == View.VISIBLE) {
+            long now = System.currentTimeMillis();
+            for (BleFinder.Dev dv : new ArrayList<>(BleFinder.devs.values())) {
+                if (now - dv.lastSeen > 20000) continue;
+                Object[] r = rows.get(dv.addr);
+                if (r == null) {
+                    addRow(dv);
+                } else {
+                    ((TextView) r[2]).setText(dv.addr + "   " + dv.rssi + " dBm");
+                    TextView dist = (TextView) r[3];
+                    dist.setText(BleFinder.distanceText(dv.distance) + " m");
+                    double dd = dv.distance;
+                    dist.setTextColor(Color.parseColor(dd < 2 ? "#5BD6A2" : dd < 6 ? "#E8C15B" : "#F0A35E"));
+                }
+            }
+            if (BleFinder.scanning && BleFinder.devs.isEmpty()) {
+                txtState.setText("正在扫描…还没发现设备");
+            }
+        } else {
+            BleFinder.Dev dv = curAddr == null ? null : BleFinder.devs.get(curAddr);
+            if (dv == null) return;
+            boolean alive = System.currentTimeMillis() - dv.lastSeen < 6000;
+            txtDist.setText(alive ? BleFinder.distanceText(dv.distance) : "--");
+            String z = alive ? BleFinder.zoneText(dv.distance) : "信号丢了，往刚才的方向走走";
+            txtZone.setText(z);
+            txtZone.setTextColor(Color.parseColor(alive ? "#E8EEF1" : "#F0A35E"));
+            txtSig.setText(dv.rssi + " dBm");
+            txtTrend.setText(alive ? BleFinder.trendText(dv) : "· 无信号");
+            txtTrend.setTextColor(Color.parseColor(dv.trend < 0 ? "#5BD6A2"
+                    : dv.trend > 0 ? "#F0705E" : "#8A99A1"));
+            txtMin.setText("最近到过 " + BleFinder.distanceText(dv.minDistance == 999
+                    ? dv.distance : dv.minDistance) + " 米");
+
+            // 信号格：-95..-45 映射 0..5
+            int lvl = (int) Math.round((dv.rssi + 95) / 10.0);
+            if (lvl < 0) lvl = 0;
+            if (lvl > 5) lvl = 5;
+            for (int i = 0; i < 5; i++) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(4 * d);
+                bg.setColor(Color.parseColor(i < lvl ? (lvl >= 4 ? "#5BD6A2" : lvl >= 2 ? "#E8C15B" : "#F0A35E") : "#1E2A31"));
+                bars[i].setBackground(bg);
+            }
+            txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算", (int) BleFinder.getCalib()));
+        }
+    }
+
+    private GradientDrawable round(String color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor(color));
+        g.setCornerRadius(14 * d);
+        return g;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        super.onRequestPermissionsResult(code, p, r);
+        if (code == 1001) {
+            if (BleFinder.missingPermissions(this).length == 0) {
+                toggleScan();
+            } else {
+                Toast.makeText(this, "没有蓝牙权限扫不到设备，去系统设置里给「蓝牙寻物」打开附近设备权限",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        h.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        h.removeCallbacks(tick);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        BleFinder.stop();
+        BleFinder.setOnChange(null);
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "version": "1.0",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.0.apk",
+  "notes": "首个版本：扫描附近蓝牙设备，用信号强度估距离，精细度三档可调"
+}

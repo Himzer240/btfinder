@@ -1,0 +1,252 @@
+package com.doubao.btfinder;
+
+import android.Manifest;
+import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 蓝牙寻物：靠 BLE 广播的信号强度（RSSI）估算距离。
+ * 持续扫描，同一设备每次广播都刷新一次，做指数平滑后换算成米。
+ */
+public class BleFinder {
+
+    /** 精细度：影响平滑速度，越小越稳但越迟钝 */
+    public static final int MODE_FAST = 0;
+    public static final int MODE_BALANCE = 1;
+    public static final int MODE_STEADY = 2;
+
+    private static int mode = MODE_BALANCE;
+    private static float calibA = -59f;   // 1 米处的 RSSI，可校准
+    private static final float N = 2.0f;  // 环境衰减系数
+
+    public static class Dev {
+        public String addr;
+        public String name;
+        public int rssi;
+        public long lastSeen;
+        public float smooth;
+        public int samples;
+        public boolean hasSmooth;
+        public double distance;
+        public double minDistance = 999;
+        public float before;      // 2 秒前的平滑值，用来算趋势
+        public long beforeAt;
+        public int trend;         // -1 靠近, 1 远离, 0 稳定
+    }
+
+    public static final Map<String, Dev> devs = new LinkedHashMap<>();
+    public static volatile boolean scanning;
+    public static volatile String selected;
+
+    private static BluetoothLeScanner scanner;
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static Runnable onChange;
+
+    public static void setOnChange(Runnable r) {
+        onChange = r;
+    }
+
+    private static void notifyChange() {
+        if (onChange != null) onChange.run();
+    }
+
+    public static int getMode() {
+        return mode;
+    }
+
+    public static void setMode(int m) {
+        mode = m;
+    }
+
+    public static float getCalib() {
+        return calibA;
+    }
+
+    public static void calibrateOneMeter(float rssi) {
+        calibA = rssi;
+    }
+
+    /** 平滑系数：快速更跟手，稳定更抗抖 */
+    public static float alpha() {
+        switch (mode) {
+            case MODE_FAST:
+                return 0.45f;
+            case MODE_STEADY:
+                return 0.10f;
+            default:
+                return 0.22f;
+        }
+    }
+
+    public static String modeName() {
+        switch (mode) {
+            case MODE_FAST:
+                return "快速";
+            case MODE_STEADY:
+                return "稳定";
+            default:
+                return "平衡";
+        }
+    }
+
+    public static String[] missingPermissions(Context c) {
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED)
+                need.add(Manifest.permission.BLUETOOTH_SCAN);
+            if (c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                need.add(Manifest.permission.BLUETOOTH_CONNECT);
+        } else {
+            if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+                need.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        return need.toArray(new String[0]);
+    }
+
+    private static BluetoothAdapter adapter(Context c) {
+        BluetoothManager m = (BluetoothManager) c.getSystemService(Context.BLUETOOTH_SERVICE);
+        return m == null ? null : m.getAdapter();
+    }
+
+    public static boolean ready(Context c) {
+        BluetoothAdapter a = adapter(c);
+        return a != null && a.isEnabled();
+    }
+
+    public static void start(Context c) {
+        BluetoothAdapter a = adapter(c);
+        if (a == null || !a.isEnabled()) return;
+        scanner = a.getBluetoothLeScanner();
+        if (scanner == null) return;
+        if (scanning) return;
+        devs.clear();
+        scanning = true;
+        ScanSettings st = new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setReportDelay(0)
+                .build();
+        try {
+            scanner.startScan(null, st, cb);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void stop() {
+        scanning = false;
+        try {
+            if (scanner != null) scanner.stopScan(cb);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final ScanCallback cb = new ScanCallback() {
+        @Override
+        public void onScanResult(int type, ScanResult r) {
+            if (r == null || r.getDevice() == null) return;
+            BluetoothDevice d = r.getDevice();
+            String addr = d.getAddress();
+            if (addr == null) return;
+            String name = null;
+            try {
+                name = d.getName();
+            } catch (Throwable ignored) {
+            }
+            if (name == null && r.getScanRecord() != null) name = r.getScanRecord().getDeviceName();
+            if (name == null || name.trim().isEmpty()) {
+                name = "未知设备 " + addr.substring(Math.max(0, addr.length() - 5));
+            }
+            update(addr, name, r.getRssi());
+        }
+
+        @Override
+        public void onBatchScanResults(List<ScanResult> results) {
+            if (results == null) return;
+            for (ScanResult r : results) onScanResult(0, r);
+        }
+    };
+
+    private static void update(String addr, String name, int rssi) {
+        Dev dv = devs.get(addr);
+        long now = System.currentTimeMillis();
+        if (dv == null) {
+            dv = new Dev();
+            dv.addr = addr;
+            dv.name = name;
+            dv.smooth = rssi;
+            dv.hasSmooth = true;
+            dv.before = rssi;
+            dv.beforeAt = now;
+            devs.put(addr, dv);
+        }
+        dv.name = name;
+        dv.rssi = rssi;
+        dv.lastSeen = now;
+        if (!dv.hasSmooth) {
+            dv.smooth = rssi;
+            dv.hasSmooth = true;
+        } else {
+            dv.smooth = dv.smooth * (1 - alpha()) + rssi * alpha();
+        }
+        dv.samples++;
+        dv.distance = distance(dv.smooth);
+        if (dv.samples > 4 && dv.distance < dv.minDistance) dv.minDistance = dv.distance;
+
+        // 趋势：和 2 秒前比，信号变强 = 靠近
+        if (now - dv.beforeAt > 2000) {
+            float delta = dv.smooth - dv.before;
+            if (delta > 2.5f) dv.trend = -1;
+            else if (delta < -2.5f) dv.trend = 1;
+            else dv.trend = 0;
+            dv.before = dv.smooth;
+            dv.beforeAt = now;
+        }
+        notifyChange();
+    }
+
+    /** RSSI → 米。路径损耗模型，只适合几米内的粗略判断 */
+    public static double distance(float smoothRssi) {
+        double d = Math.pow(10, (calibA - smoothRssi) / (10 * N));
+        if (d < 0.2) d = 0.2;
+        if (d > 60) d = 60;
+        return d;
+    }
+
+    public static String distanceText(double d) {
+        if (d < 1) return String.format(Locale.CHINA, "%.1f", d);
+        if (d < 10) return String.format(Locale.CHINA, "%.1f", d);
+        return String.format(Locale.CHINA, "%.0f", d);
+    }
+
+    public static String zoneText(double d) {
+        if (d < 0.8) return "就在手边";
+        if (d < 1.8) return "很近";
+        if (d < 3.5) return "一两米";
+        if (d < 6) return "几米内";
+        if (d < 12) return "有点远";
+        return "还很远";
+    }
+
+    public static String trendText(Dev d) {
+        if (d == null) return "";
+        if (d.trend < 0) return "↑ 正在靠近";
+        if (d.trend > 0) return "↓ 正在远离";
+        return "· 力度不变";
+    }
+}
