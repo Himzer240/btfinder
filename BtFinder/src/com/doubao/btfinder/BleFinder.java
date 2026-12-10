@@ -301,7 +301,13 @@ public class BleFinder {
         scanner = a.getBluetoothLeScanner();
         if (scanner == null) return;
         if (scanning) return;
-        devs.clear();
+        // 重新扫描时保留收藏的设备，别让它们凭空消失
+        try {
+            for (String keepAddr : new ArrayList<>(devs.keySet())) {
+                if (!favs.contains(keepAddr)) devs.remove(keepAddr);
+            }
+        } catch (Throwable ignored) {
+        }
         scanning = true;
         ScanSettings st = new ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -430,6 +436,21 @@ public class BleFinder {
     private static String gattAddr;
     private static int linkState = LINK_IDLE;
     private static Runnable tick;
+    private static Runnable linkTimeout;
+    private static boolean resumeScan;
+
+    /** 搜不到设备时的急救：断掉残留连接、重启扫描 */
+    public static void hardReset(Context c) {
+        unlink();
+        stop();
+        final Context cc = c;
+        main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                start(cc);
+            }
+        }, 800);
+    }
 
     public static int linkState(String addr) {
         return addr != null && addr.equals(gattAddr) ? linkState : LINK_IDLE;
@@ -456,7 +477,10 @@ public class BleFinder {
             } catch (Throwable ignored) {
             }
         }
-        for (Dev x : devs.values()) x.linked = false;
+        try {
+            for (Dev x : new ArrayList<>(devs.values())) x.linked = false;
+        } catch (Throwable ignored) {
+        }
         notifyChange();
     }
 
@@ -476,9 +500,37 @@ public class BleFinder {
         } catch (Throwable t) {
             return;
         }
+        // 连接请求会把蓝牙射频占住，扫描会明显变慢甚至一个都搜不到，
+        // 所以先把扫描停掉，连接结束再自动恢复。
+        resumeScan = scanning;
+        if (scanning) stop();
         gattAddr = addr;
         linkState = LINK_CONNECTING;
         notifyChange();
+        if (linkTimeout != null) main.removeCallbacks(linkTimeout);
+        linkTimeout = new Runnable() {
+            @Override
+            public void run() {
+                if (linkState == LINK_CONNECTING) {
+                    BluetoothGatt g = gatt;
+                    gatt = null;
+                    if (g != null) {
+                        try {
+                            g.disconnect();
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            g.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    linkState = LINK_FAIL;
+                    notifyChange();
+                    resumeScanIfNeeded();
+                }
+            }
+        };
+        main.postDelayed(linkTimeout, 9000);
         try {
             if (Build.VERSION.SDK_INT >= 23) {
                 gatt = dev.connectGatt(app, false, gattCb, BluetoothDevice.TRANSPORT_LE);
@@ -488,6 +540,13 @@ public class BleFinder {
         } catch (Throwable t) {
             linkState = LINK_FAIL;
             notifyChange();
+        }
+    }
+
+    private static void resumeScanIfNeeded() {
+        if (resumeScan && !scanning && app != null) {
+            resumeScan = false;
+            start(app);
         }
     }
 
@@ -517,6 +576,7 @@ public class BleFinder {
                 }
                 return;
             }
+            if (linkTimeout != null) main.removeCallbacks(linkTimeout);
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 linkState = LINK_ON;
                 Dev dv = devs.get(gattAddr);
@@ -528,6 +588,7 @@ public class BleFinder {
                 linkState = LINK_FAIL;
                 Dev dv = devs.get(gattAddr);
                 if (dv != null) dv.linked = false;
+                resumeScanIfNeeded();
             }
             main.post(new Runnable() {
                 @Override

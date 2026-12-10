@@ -1,7 +1,7 @@
 {
-  "version": "1.4",
-  "versionCode": 5,
-  "versionName": "1.4",
-  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.4.apk",
-  "notes": "1. 距离下面那句改成说信号强弱：信号强·可能在身边 / 信号弱·可能不在身边，不再硬报远近\n2. 新增「连接它」：主动连上设备，对方屏幕黑了不发广播也能一直读信号，不会掉成无信号\n3. 连接只保证链路和读数频率，距离依然是信号强度估算，精度不会变"
+  "version": "1.5",
+  "versionCode": 6,
+  "versionName": "1.5",
+  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.5.apk",
+  "notes": "1. 修 1.4 搜不到设备的问题：连接请求会霸占蓝牙射频，现在点连接会先停扫描、9 秒连不上自动放弃、结束后自动恢复扫描\n2. 首页加「搜不到？点这里重置蓝牙」，一键断掉残留连接并重扫\n3. 重新扫描不再清掉收藏的设备"
 }

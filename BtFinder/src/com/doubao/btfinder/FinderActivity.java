@@ -146,8 +146,23 @@ public class FinderActivity extends Activity {
         box.addView(btnScan, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (52 * d)));
 
+        TextView fix = new TextView(this);
+        fix.setText("搜不到？点这里重置蓝牙");
+        fix.setTextSize(12);
+        fix.setTextColor(Color.parseColor("#5BA8D6"));
+        fix.setPadding(0, (int) (10 * d), 0, 0);
+        fix.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.hardReset(FinderActivity.this);
+                Toast.makeText(FinderActivity.this, "已重置，正在重新扫描", Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(fix);
+
         txtHint = new TextView(this);
-        txtHint.setText("BLE 和经典蓝牙都扫。扫到后点哪台就对着哪台找；点右边的 ★ 收藏，收藏的会置顶。距离是信号估的，误差大。");
+        txtHint.setText("BLE 和经典蓝牙都扫。扫到后点哪台就对着哪台找；点右边的 ★ 收藏，收藏的会置顶。"
+                + "手表正连着手机时它不广播，当然搜不到，先在系统蓝牙里断开再搜。");
         txtHint.setTextSize(12);
         txtHint.setTextColor(Color.parseColor("#5F6E76"));
         txtHint.setLineSpacing(0, 1.3f);
