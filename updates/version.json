@@ -1,7 +1,7 @@
 {
-  "version": "1.5",
-  "versionCode": 6,
-  "versionName": "1.5",
-  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.5.apk",
-  "notes": "1. 修 1.4 搜不到设备的问题：连接请求会霸占蓝牙射频，现在点连接会先停扫描、9 秒连不上自动放弃、结束后自动恢复扫描\n2. 首页加「搜不到？点这里重置蓝牙」，一键断掉残留连接并重扫\n3. 重新扫描不再清掉收藏的设备"
+  "version": "1.6",
+  "versionCode": 7,
+  "versionName": "1.6",
+  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.6.apk",
+  "notes": "1. 列表一次只列 12 台，剩下的收进「还有 N 台」里，不再一次刷一屏\n2. 有名字的设备优先排前面；没名字的默认不显示，打开开关也要求出现两次以上、信号别太烂\n3. 列表改成固定排序，不会每半秒自己跳来跳去\n4. 状态栏直接显示「有名字的几台、没名字的几台」"
 }

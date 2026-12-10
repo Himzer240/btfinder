@@ -44,6 +44,11 @@ public class FinderActivity extends Activity {
     private TextView txtName, txtDist, txtUnit, txtZone, txtRssi, txtTrend, txtMin, txtCalib, txtSig;
     private TextView btnFast, btnBalance, btnSteady;
     private Button btnLink;
+    private TextView toolUnnamed, toolMore;
+    private boolean showUnnamed = false;
+    private boolean expandAll = false;
+    private String keepOrder = "";
+    private static final int LIST_CAP = 12;
     private TextView txtLinkNote;
     private View[] bars = new View[5];
 
@@ -146,11 +151,16 @@ public class FinderActivity extends Activity {
         box.addView(btnScan, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (52 * d)));
 
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(0, (int) (10 * d), 0, 0);
+
         TextView fix = new TextView(this);
-        fix.setText("搜不到？点这里重置蓝牙");
+        fix.setText("搜不到？重置蓝牙");
         fix.setTextSize(12);
         fix.setTextColor(Color.parseColor("#5BA8D6"));
-        fix.setPadding(0, (int) (10 * d), 0, 0);
+        fix.setPadding(0, 0, (int) (18 * d), 0);
         fix.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -158,10 +168,42 @@ public class FinderActivity extends Activity {
                 Toast.makeText(FinderActivity.this, "已重置，正在重新扫描", Toast.LENGTH_SHORT).show();
             }
         });
-        box.addView(fix);
+        tools.addView(fix);
+
+        toolUnnamed = new TextView(this);
+        toolUnnamed.setTextSize(12);
+        toolUnnamed.setTextColor(Color.parseColor("#5BA8D6"));
+        toolUnnamed.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showUnnamed = !showUnnamed;
+                lastSig = "";
+                updateTools();
+                refresh();
+            }
+        });
+        tools.addView(toolUnnamed);
+        box.addView(tools);
+        updateTools();
+
+        toolMore = new TextView(this);
+        toolMore.setTextSize(12);
+        toolMore.setTextColor(Color.parseColor("#E8C15B"));
+        toolMore.setPadding((int) (4 * d), (int) (8 * d), 0, (int) (2 * d));
+        toolMore.setVisibility(View.GONE);
+        toolMore.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                expandAll = !expandAll;
+                lastSig = "";
+                refresh();
+            }
+        });
+        box.addView(toolMore);
 
         txtHint = new TextView(this);
-        txtHint.setText("BLE 和经典蓝牙都扫。扫到后点哪台就对着哪台找；点右边的 ★ 收藏，收藏的会置顶。"
+        txtHint.setText("只列有名字的设备，没名字的默认收起来，免得一屏几十条。"
+                + "点右边的 ★ 收藏，收藏的置顶。"
                 + "手表正连着手机时它不广播，当然搜不到，先在系统蓝牙里断开再搜。");
         txtHint.setTextSize(12);
         txtHint.setTextColor(Color.parseColor("#5F6E76"));
@@ -254,6 +296,12 @@ public class FinderActivity extends Activity {
         devList.removeAllViews();
         rows.clear();
         for (BleFinder.Dev dv : list) addRow(dv);
+    }
+
+    /** 无名设备开关的文字 */
+    private void updateTools() {
+        if (toolUnnamed == null) return;
+        toolUnnamed.setText(showUnnamed ? "隐藏无名设备" : "显示无名设备");
     }
 
     // ---------------- 详情 ----------------
@@ -596,30 +644,62 @@ public class FinderActivity extends Activity {
         final long now0 = System.currentTimeMillis();
         if (homePane.getVisibility() == View.VISIBLE) {
             long now = System.currentTimeMillis();
-            List<BleFinder.Dev> list = new ArrayList<>();
+            List<BleFinder.Dev> cand = new ArrayList<>();
             for (BleFinder.Dev dv : new ArrayList<>(BleFinder.devs.values())) {
                 boolean fav = BleFinder.isFav(dv.addr);
                 // 收藏的即使没信号也留在列表里
                 if (!fav && now - dv.lastSeen > 20000) continue;
-                list.add(dv);
+                // 有名字的优先：没名字的默认藏起来，打开了开关也要求出现两次以上、信号别太烂
+                if (!fav && BleFinder.isUnnamed(dv)) {
+                    if (!showUnnamed) continue;
+                    if (dv.samples < 2 || dv.rssi < -90) continue;
+                }
+                cand.add(dv);
             }
-            Collections.sort(list, new Comparator<BleFinder.Dev>() {
+            // 分档 + 地址固定排序：只在跨档时才挪位置，列表不会一直跳
+            Collections.sort(cand, new Comparator<BleFinder.Dev>() {
                 @Override
                 public int compare(BleFinder.Dev a, BleFinder.Dev b) {
-                    boolean fa = BleFinder.isFav(a.addr);
-                    boolean fb = BleFinder.isFav(b.addr);
-                    if (fa != fb) return fa ? -1 : 1;
-                    boolean la = now0 - a.lastSeen < 6000;
-                    boolean lb = now0 - b.lastSeen < 6000;
-                    if (la != lb) return la ? -1 : 1;
-                    return Double.compare(a.distance, b.distance);
+                    int ra = BleFinder.sortRank(a, BleFinder.isFav(a.addr), now0);
+                    int rb = BleFinder.sortRank(b, BleFinder.isFav(b.addr), now0);
+                    if (ra != rb) return ra < rb ? -1 : 1;
+                    return a.addr.compareToIgnoreCase(b.addr);
                 }
             });
+
+            // 只放前面一小批，剩下的收起来
+            List<BleFinder.Dev> list = new ArrayList<>();
+            int extra = 0, shown = 0;
+            for (BleFinder.Dev dv : cand) {
+                boolean fav = BleFinder.isFav(dv.addr);
+                if (!fav) {
+                    if (!expandAll && shown >= LIST_CAP) {
+                        extra++;
+                        continue;
+                    }
+                    shown++;
+                }
+                list.add(dv);
+            }
+            if (toolMore != null) {
+                if (extra > 0) {
+                    toolMore.setVisibility(View.VISIBLE);
+                    toolMore.setText("还有 " + extra + " 台没收起 · 点这里全部展开");
+                } else if (expandAll) {
+                    toolMore.setVisibility(View.VISIBLE);
+                    toolMore.setText("收起，只看前 " + LIST_CAP + " 台");
+                } else {
+                    toolMore.setVisibility(View.GONE);
+                }
+            }
+
             StringBuilder sb = new StringBuilder();
             for (BleFinder.Dev dv : list) {
                 sb.append(dv.addr).append(BleFinder.isFav(dv.addr) ? "F" : "-")
-                        .append(BleFinder.hasAlias(dv.addr) ? "A" : "-").append('|');
+                        .append(BleFinder.hasAlias(dv.addr) ? "A" : "-")
+                        .append(BleFinder.sortRank(dv, BleFinder.isFav(dv.addr), now0)).append('|');
             }
+            if (expandAll) sb.append("X");
             String sig = sb.toString();
             if (!sig.equals(lastSig)) {
                 lastSig = sig;
@@ -642,8 +722,18 @@ public class FinderActivity extends Activity {
                     dist.setTextColor(Color.parseColor("#5F6E76"));
                 }
             }
-            if (BleFinder.scanning && BleFinder.devs.isEmpty()) {
-                txtState.setText("正在扫描…还没发现设备");
+            if (BleFinder.scanning) {
+                if (BleFinder.devs.isEmpty()) {
+                    txtState.setText("正在扫描…还没发现设备");
+                } else {
+                    int named = 0;
+                    for (BleFinder.Dev dv : new ArrayList<>(BleFinder.devs.values())) {
+                        if (!BleFinder.isUnnamed(dv)) named++;
+                    }
+                    txtState.setText("扫描中 · 有名字的 " + named + " 台，其余 "
+                            + (BleFinder.devs.size() - named) + " 台没名字");
+                    txtState.setTextColor(Color.parseColor("#5BD6A2"));
+                }
             }
         } else {
             BleFinder.Dev dv = curAddr == null ? null : BleFinder.devs.get(curAddr);

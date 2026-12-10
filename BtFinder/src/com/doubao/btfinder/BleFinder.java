@@ -342,9 +342,7 @@ public class BleFinder {
             } catch (Throwable ignored) {
             }
             if (name == null && r.getScanRecord() != null) name = r.getScanRecord().getDeviceName();
-            if (name == null || name.trim().isEmpty()) {
-                name = "未知设备 " + addr.substring(Math.max(0, addr.length() - 5));
-            }
+            if (name == null || name.trim().isEmpty()) name = "";
             update(addr, name, r.getRssi());
         }
 
@@ -361,14 +359,14 @@ public class BleFinder {
         if (dv == null) {
             dv = new Dev();
             dv.addr = addr;
-            dv.name = name;
+            dv.name = name == null ? "" : name;
             dv.smooth = rssi;
             dv.hasSmooth = true;
             dv.before = rssi;
             dv.beforeAt = now;
             devs.put(addr, dv);
         }
-        dv.name = name;
+        if (name != null && !name.trim().isEmpty()) dv.name = name;
         dv.rssi = rssi;
         dv.lastSeen = now;
         if (!dv.hasSmooth) {
@@ -405,6 +403,19 @@ public class BleFinder {
         if (d < 1) return String.format(Locale.CHINA, "%.1f", d);
         if (d < 10) return String.format(Locale.CHINA, "%.1f", d);
         return String.format(Locale.CHINA, "%.0f", d);
+    }
+
+    /** 列表分档：0 收藏 1 有名字 2 无名。只在跨档时才重排，避免列表一直跳 */
+    public static int sortRank(Dev dv, boolean fav, long now) {
+        if (fav) return 0;
+        boolean alive = now - dv.lastSeen < 6000;
+        if (!alive) return 4;
+        boolean named = dv.name != null && !dv.name.trim().isEmpty();
+        return named ? 1 : 3;
+    }
+
+    public static boolean isUnnamed(Dev dv) {
+        return dv.name == null || dv.name.trim().isEmpty();
     }
 
     /** 不直接说远近，只说信号强弱，因为 RSSI 换算的米数只能当参考 */
