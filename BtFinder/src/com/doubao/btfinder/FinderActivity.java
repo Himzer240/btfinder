@@ -43,6 +43,8 @@ public class FinderActivity extends Activity {
     private LinearLayout detailPane;
     private TextView txtName, txtDist, txtUnit, txtZone, txtRssi, txtTrend, txtMin, txtCalib, txtSig;
     private TextView btnFast, btnBalance, btnSteady;
+    private Button btnLink;
+    private TextView txtLinkNote;
     private View[] bars = new View[5];
 
     private String curAddr;
@@ -372,6 +374,33 @@ public class FinderActivity extends Activity {
         txtMin.setPadding(0, (int) (6 * d), 0, (int) (14 * d));
         box.addView(txtMin);
 
+        // 主动连接测距
+        btnLink = new Button(this);
+        btnLink.setText("连接它（对方休眠也能一直读信号）");
+        btnLink.setAllCaps(false);
+        btnLink.setTextSize(14);
+        btnLink.setTextColor(Color.parseColor("#7FE3C4"));
+        btnLink.setBackground(round("#16211F"));
+        btnLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (curAddr == null) return;
+                BleFinder.link(FinderActivity.this, curAddr);
+            }
+        });
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (46 * d));
+        llp.topMargin = (int) (2 * d);
+        box.addView(btnLink, llp);
+
+        txtLinkNote = new TextView(this);
+        txtLinkNote.setText("连接只是保持住链路、读数更及时；距离还是按信号强度算的，精度不会变高。");
+        txtLinkNote.setTextSize(11);
+        txtLinkNote.setTextColor(Color.parseColor("#5F6E76"));
+        txtLinkNote.setLineSpacing(0, 1.3f);
+        txtLinkNote.setPadding(0, (int) (4 * d), 0, (int) (14 * d));
+        box.addView(txtLinkNote);
+
         // 精细度
         TextView lb = new TextView(this);
         lb.setText("精细度");
@@ -454,7 +483,8 @@ public class FinderActivity extends Activity {
         TextView note = new TextView(this);
         note.setText("说明：只有一部手机，测不出对方在哪个方向，所以这里不报方位，"
                 + "改用「正在靠近 / 正在远离」告诉你走对没走对。"
-                + "墙、身体、手挡天线都会让数字变大。");
+                + "墙、身体、手挡天线都会让信号变弱、数字变大。"
+                + "米数只是按信号强度估的，看强弱和趋势比看数字靠谱。");
         note.setTextSize(12);
         note.setTextColor(Color.parseColor("#5F6E76"));
         note.setLineSpacing(0, 1.35f);
@@ -608,12 +638,27 @@ public class FinderActivity extends Activity {
             String z = alive ? BleFinder.zoneText(dv.distance) : "信号丢了，往刚才的方向走走";
             txtZone.setText(z);
             txtZone.setTextColor(Color.parseColor(alive ? "#E8EEF1" : "#F0A35E"));
-            txtSig.setText(dv.rssi + " dBm");
+            txtSig.setText(dv.rssi + " dBm" + (dv.linked ? " · 已连接" : ""));
             txtTrend.setText(alive ? BleFinder.trendText(dv) : "· 无信号");
             txtTrend.setTextColor(Color.parseColor(dv.trend < 0 ? "#5BD6A2"
                     : dv.trend > 0 ? "#F0705E" : "#8A99A1"));
             txtMin.setText("最近到过 " + BleFinder.distanceText(dv.minDistance == 999
                     ? dv.distance : dv.minDistance) + " 米");
+
+            int ls = BleFinder.linkState(curAddr);
+            if (ls == BleFinder.LINK_CONNECTING) {
+                btnLink.setText("正在连接…（点一下取消）");
+                txtLinkNote.setText("等对方回应，最多几秒。");
+            } else if (ls == BleFinder.LINK_ON) {
+                btnLink.setText("已连接 · 点一下断开");
+                txtLinkNote.setText("链路已经建立，对方屏幕黑了也会继续回信号。距离仍是估算值。");
+            } else if (ls == BleFinder.LINK_FAIL) {
+                btnLink.setText("重新连接");
+                txtLinkNote.setText("没连上：对方不接受连接，或者已经被别的设备（比如手机）/别的 App 占着。点按钮可以重试。");
+            } else {
+                btnLink.setText("连接它（对方休眠也能一直读信号）");
+                txtLinkNote.setText("连接只是保持住链路、读数更及时；距离还是按信号强度算的，精度不会变高。");
+            }
 
             // 信号格：-95..-45 映射 0..5
             int lvl = (int) Math.round((dv.rssi + 95) / 10.0);
@@ -708,6 +753,7 @@ public class FinderActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        BleFinder.unlink();
         super.onDestroy();
         BleFinder.stop();
         BleFinder.setOnChange(null);

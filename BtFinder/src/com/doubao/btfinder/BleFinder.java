@@ -3,6 +3,9 @@ package com.doubao.btfinder;
 import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
@@ -50,6 +53,7 @@ public class BleFinder {
         public float before;      // 2 秒前的平滑值，用来算趋势
         public long beforeAt;
         public int trend;         // -1 靠近, 1 远离, 0 稳定
+        public boolean linked;    // 主动连接上了（会一直收到信号）
     }
 
     public static final Map<String, Dev> devs = new LinkedHashMap<>();
@@ -397,13 +401,14 @@ public class BleFinder {
         return String.format(Locale.CHINA, "%.0f", d);
     }
 
+    /** 不直接说远近，只说信号强弱，因为 RSSI 换算的米数只能当参考 */
     public static String zoneText(double d) {
-        if (d < 0.8) return "就在手边";
-        if (d < 1.8) return "很近";
-        if (d < 3.5) return "一两米";
-        if (d < 6) return "几米内";
-        if (d < 12) return "有点远";
-        return "还很远";
+        if (d < 0.8) return "信号很强 · 应该就在身边";
+        if (d < 2) return "信号强 · 可能在身边";
+        if (d < 4) return "信号一般 · 大概在附近";
+        if (d < 7) return "信号偏弱 · 可能不在身边";
+        if (d < 15) return "信号弱 · 多半不在身边";
+        return "信号很弱 · 不在这附近";
     }
 
     public static String trendText(Dev d) {
@@ -412,4 +417,141 @@ public class BleFinder {
         if (d.trend > 0) return "↓ 正在远离";
         return "· 力度不变";
     }
+
+    // ---------------- 主动连接测距 ----------------
+    // 连接不会让距离变准（还是同一个 RSSI），但链路保持着，
+    // 对方休眠不发广播时也能一直读到信号，不会掉成「无信号」。
+    public static final int LINK_IDLE = 0;
+    public static final int LINK_CONNECTING = 1;
+    public static final int LINK_ON = 2;
+    public static final int LINK_FAIL = 3;
+
+    private static BluetoothGatt gatt;
+    private static String gattAddr;
+    private static int linkState = LINK_IDLE;
+    private static Runnable tick;
+
+    public static int linkState(String addr) {
+        return addr != null && addr.equals(gattAddr) ? linkState : LINK_IDLE;
+    }
+
+    public static String linkedAddr() {
+        return linkState == LINK_ON ? gattAddr : null;
+    }
+
+    public static void unlink() {
+        if (tick != null) main.removeCallbacks(tick);
+        tick = null;
+        BluetoothGatt g = gatt;
+        gatt = null;
+        gattAddr = null;
+        linkState = LINK_IDLE;
+        if (g != null) {
+            try {
+                g.disconnect();
+            } catch (Throwable ignored) {
+            }
+            try {
+                g.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        for (Dev x : devs.values()) x.linked = false;
+        notifyChange();
+    }
+
+    /** 点一次连，再点一次断 */
+    public static void link(Context c, String addr) {
+        if (addr == null) return;
+        if (addr.equals(gattAddr) && (linkState == LINK_CONNECTING || linkState == LINK_ON || linkState == LINK_FAIL)) {
+            unlink();
+            return;
+        }
+        unlink();
+        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        if (ad == null || !ad.isEnabled()) return;
+        BluetoothDevice dev;
+        try {
+            dev = ad.getRemoteDevice(addr);
+        } catch (Throwable t) {
+            return;
+        }
+        gattAddr = addr;
+        linkState = LINK_CONNECTING;
+        notifyChange();
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                gatt = dev.connectGatt(app, false, gattCb, BluetoothDevice.TRANSPORT_LE);
+            } else {
+                gatt = dev.connectGatt(app, false, gattCb);
+            }
+        } catch (Throwable t) {
+            linkState = LINK_FAIL;
+            notifyChange();
+        }
+    }
+
+    private static void startTick(final BluetoothGatt g) {
+        if (tick != null) main.removeCallbacks(tick);
+        tick = new Runnable() {
+            @Override
+            public void run() {
+                if (gatt == null || gatt != g || linkState != LINK_ON) return;
+                try {
+                    g.readRemoteRssi();
+                } catch (Throwable ignored) {
+                }
+                main.postDelayed(this, 800);
+            }
+        };
+        main.postDelayed(tick, 500);
+    }
+
+    private static final BluetoothGattCallback gattCb = new BluetoothGattCallback() {
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            if (g != gatt) {
+                try {
+                    g.close();
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                linkState = LINK_ON;
+                Dev dv = devs.get(gattAddr);
+                if (dv != null) dv.linked = true;
+                startTick(g);
+            } else {
+                if (tick != null) main.removeCallbacks(tick);
+                tick = null;
+                linkState = LINK_FAIL;
+                Dev dv = devs.get(gattAddr);
+                if (dv != null) dv.linked = false;
+            }
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    notifyChange();
+                }
+            });
+        }
+
+        @Override
+        public void onReadRemoteRssi(BluetoothGatt g, final int rssi, int status) {
+            if (status != 0) return;
+            final String a = gattAddr;
+            if (a == null) return;
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    Dev dv = devs.get(a);
+                    String nm = dv == null || dv.name == null ? "" : dv.name;
+                    update(a, nm, rssi);
+                    Dev d2 = devs.get(a);
+                    if (d2 != null) d2.linked = true;
+                }
+            });
+        }
+    };
 }
