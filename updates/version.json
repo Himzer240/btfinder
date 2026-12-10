@@ -1,7 +1,7 @@
 {
-  "version": "1.2",
-  "versionCode": 3,
-  "versionName": "1.2",
-  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.2.apk",
-  "notes": "1. 新增收藏：点 ☆ 收藏后置顶、变青色高亮，没信号也留在顶部\n2. 同时扫描经典蓝牙，之前看不到的手表/耳机现在能扫到\n3. 距离换算系数改成 2.6，之前的数字明显偏大（教室对角被算成 24 米）"
+  "version": "1.3",
+  "versionCode": 4,
+  "versionName": "1.3",
+  "android": "https://raw.githubusercontent.com/Himzer240/btfinder/main/releases/btfinder-1.3.apk",
+  "notes": "1. 设备可改名：长按列表任意一行，或在详情页点「改名」，留空保存即恢复原名\n2. 改过的名字会一直记住，收藏置顶后更醒目"
 }

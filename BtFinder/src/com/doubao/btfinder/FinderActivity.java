@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -176,7 +177,7 @@ public class FinderActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView nm = new TextView(this);
-        nm.setText(dev.name);
+        nm.setText(BleFinder.displayName(dev.addr, dev.name));
         nm.setTextSize(15);
         nm.setTextColor(Color.parseColor(fav ? "#7FE3C4" : "#E8EEF1"));
         nm.setTypeface(fav ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -219,6 +220,13 @@ public class FinderActivity extends Activity {
             @Override
             public void onClick(View v) {
                 openDetail(dev.addr);
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                renameDialog(dev.addr, dev.name);
+                return true;
             }
         });
         rows.put(dev.addr, new Object[]{row, nm, sub, dist});
@@ -284,6 +292,20 @@ public class FinderActivity extends Activity {
             }
         });
         head.addView(detailStar);
+
+        TextView rename = new TextView(this);
+        rename.setText("改名");
+        rename.setTextSize(13);
+        rename.setTextColor(Color.parseColor("#5BA8D6"));
+        rename.setPadding((int) (8 * d), (int) (8 * d), (int) (4 * d), (int) (8 * d));
+        rename.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.Dev dv = BleFinder.devs.get(curAddr);
+                renameDialog(curAddr, dv == null ? "" : dv.name);
+            }
+        });
+        head.addView(rename);
         box.addView(head, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d)));
 
@@ -482,7 +504,7 @@ public class FinderActivity extends Activity {
     private void openDetail(String addr) {
         curAddr = addr;
         BleFinder.Dev dv = BleFinder.devs.get(addr);
-        txtName.setText(dv == null ? addr : dv.name);
+        txtName.setText(dv == null ? addr : BleFinder.displayName(addr, dv.name));
         boolean fav = BleFinder.isFav(addr);
         if (detailStar != null) {
             detailStar.setText(fav ? "★" : "☆");
@@ -550,7 +572,8 @@ public class FinderActivity extends Activity {
             });
             StringBuilder sb = new StringBuilder();
             for (BleFinder.Dev dv : list) {
-                sb.append(dv.addr).append(BleFinder.isFav(dv.addr) ? "F" : "-").append('|');
+                sb.append(dv.addr).append(BleFinder.isFav(dv.addr) ? "F" : "-")
+                        .append(BleFinder.hasAlias(dv.addr) ? "A" : "-").append('|');
             }
             String sig = sb.toString();
             if (!sig.equals(lastSig)) {
@@ -561,6 +584,7 @@ public class FinderActivity extends Activity {
                 Object[] r = rows.get(dv.addr);
                 if (r == null) continue;
                 boolean alive = now - dv.lastSeen < 6000;
+                ((TextView) r[1]).setText(BleFinder.displayName(dv.addr, dv.name));
                 ((TextView) r[2]).setText(alive ? (dv.addr + "   " + dv.rssi + " dBm")
                         : (dv.addr + "   无信号"));
                 TextView dist = (TextView) r[3];
@@ -604,6 +628,50 @@ public class FinderActivity extends Activity {
             txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算%s",
                 (int) BleFinder.getCalib(), BleFinder.isDefaultCalib() ? "（默认）" : "（已校准）"));
         }
+    }
+
+    /** 改名：留空保存 = 恢复设备原名 */
+    private void renameDialog(final String addr, final String fallback) {
+        final EditText et = new EditText(this);
+        et.setText(BleFinder.displayName(addr, fallback));
+        et.setSelection(et.getText().length());
+        et.setHint(fallback);
+        et.setTextColor(Color.parseColor("#E8EEF1"));
+        et.setHintTextColor(Color.parseColor("#6F7F88"));
+        et.setSingleLine(true);
+        float dd = getResources().getDisplayMetrics().density;
+        et.setPadding((int) (20 * dd), (int) (14 * dd), (int) (20 * dd), (int) (14 * dd));
+
+        new AlertDialog.Builder(this)
+                .setTitle("给这个设备改个名字")
+                .setMessage("留空保存就是恢复原名")
+                .setView(et)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dlg, int w) {
+                        BleFinder.setAlias(addr, et.getText().toString());
+                        lastSig = "";
+                        if (curAddr != null && curAddr.equals(addr)) {
+                            BleFinder.Dev dv = BleFinder.devs.get(addr);
+                            txtName.setText(BleFinder.displayName(addr, dv == null ? addr : dv.name));
+                        }
+                        refresh();
+                    }
+                })
+                .setNeutralButton("恢复原名", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dlg, int w) {
+                        BleFinder.setAlias(addr, "");
+                        lastSig = "";
+                        BleFinder.Dev dv = BleFinder.devs.get(addr);
+                        if (curAddr != null && curAddr.equals(addr)) {
+                            txtName.setText(dv == null ? addr : dv.name);
+                        }
+                        refresh();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private GradientDrawable round(String color) {

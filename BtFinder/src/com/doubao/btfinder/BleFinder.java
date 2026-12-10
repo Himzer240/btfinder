@@ -59,6 +59,7 @@ public class BleFinder {
     private static Context app;
     private static android.content.SharedPreferences sp;
     private static final java.util.Set<String> favs = new java.util.HashSet<>();
+    private static final java.util.Map<String, String> aliases = new java.util.HashMap<>();
     private static android.content.BroadcastReceiver rx;
     private static boolean rxOn;
 
@@ -80,6 +81,42 @@ public class BleFinder {
             sp = app.getSharedPreferences("finder", Context.MODE_PRIVATE);
             favs.clear();
             favs.addAll(sp.getStringSet("fav", new java.util.HashSet<String>()));
+            aliases.clear();
+            for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+                String k = e.getKey();
+                if (k.startsWith("n_") && e.getValue() instanceof String) {
+                    aliases.put(k.substring(2), (String) e.getValue());
+                }
+            }
+        }
+    }
+
+    /** 用户改过的名字，没有就用设备广播的名字 */
+    public static String displayName(String addr, String fallback) {
+        String a = addr == null ? null : aliases.get(addr);
+        return (a == null || a.trim().isEmpty()) ? fallback : a;
+    }
+
+    public static boolean hasAlias(String addr) {
+        return addr != null && aliases.containsKey(addr);
+    }
+
+    /** 改名；传空字符串就是恢复原名 */
+    public static void setAlias(String addr, String name) {
+        if (addr == null) return;
+        if (name == null || name.trim().isEmpty()) {
+            aliases.remove(addr);
+            try {
+                sp.edit().remove("n_" + addr).apply();
+            } catch (Throwable ignored) {
+            }
+        } else {
+            String v = name.trim();
+            aliases.put(addr, v);
+            try {
+                sp.edit().putString("n_" + addr, v).apply();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
