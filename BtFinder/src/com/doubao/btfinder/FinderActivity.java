@@ -349,8 +349,34 @@ public class FinderActivity extends Activity {
         box.addView(cal, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d)));
 
+        Button reset = new Button(this);
+        reset.setText("恢复蓝牙默认测距（-59 dBm ≈ 1 米）");
+        reset.setAllCaps(false);
+        reset.setTextSize(15);
+        reset.setTextColor(Color.parseColor("#8A99A1"));
+        reset.setBackground(round("#151D22"));
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                BleFinder.resetCalib();
+                BleFinder.Dev dv = BleFinder.devs.get(curAddr);
+                if (dv != null) {
+                    dv.minDistance = 999;
+                    dv.samples = 0;
+                }
+                txtCalib.setText(String.format(Locale.CHINA,
+                        "已恢复默认：%d dBm ≈ 1 米", (int) BleFinder.getCalib()));
+                Toast.makeText(FinderActivity.this, "已恢复默认测距", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * d));
+        rlp.topMargin = (int) (8 * d);
+        box.addView(reset, rlp);
+
         txtCalib = new TextView(this);
-        txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算", (int) BleFinder.getCalib()));
+        txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算%s",
+                (int) BleFinder.getCalib(), BleFinder.isDefaultCalib() ? "（默认）" : "（已校准）"));
         txtCalib.setTextSize(11);
         txtCalib.setTextColor(Color.parseColor("#5F6E76"));
         txtCalib.setPadding(0, (int) (8 * d), 0, (int) (14 * d));
@@ -491,7 +517,8 @@ public class FinderActivity extends Activity {
                 bg.setColor(Color.parseColor(i < lvl ? (lvl >= 4 ? "#5BD6A2" : lvl >= 2 ? "#E8C15B" : "#F0A35E") : "#1E2A31"));
                 bars[i].setBackground(bg);
             }
-            txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算", (int) BleFinder.getCalib()));
+            txtCalib.setText(String.format(Locale.CHINA, "当前按 %d dBm ≈ 1 米换算%s",
+                (int) BleFinder.getCalib(), BleFinder.isDefaultCalib() ? "（默认）" : "（已校准）"));
         }
     }
 

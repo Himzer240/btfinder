@@ -33,7 +33,8 @@ public class BleFinder {
     public static final int MODE_STEADY = 2;
 
     private static int mode = MODE_BALANCE;
-    private static float calibA = -59f;   // 1 米处的 RSSI，可校准
+    public static final float DEFAULT_A = -59f;  // 1 米处的默认 RSSI
+    private static float calibA = DEFAULT_A;     // 校准后的 1 米 RSSI
     private static final float N = 2.0f;  // 环境衰减系数
 
     public static class Dev {
@@ -81,6 +82,15 @@ public class BleFinder {
 
     public static void calibrateOneMeter(float rssi) {
         calibA = rssi;
+    }
+
+    /** 恢复出厂换算：1 米 = -59 dBm */
+    public static void resetCalib() {
+        calibA = DEFAULT_A;
+    }
+
+    public static boolean isDefaultCalib() {
+        return Math.abs(calibA - DEFAULT_A) < 0.01f;
     }
 
     /** 平滑系数：快速更跟手，稳定更抗抖 */

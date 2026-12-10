@@ -22,7 +22,7 @@ $BT/aapt2 link -o build/base.apk \
   --java build/gen \
   --auto-add-overlay \
   --min-sdk-version 24 --target-sdk-version 33 \
-  --version-code 1 --version-name 1.0
+  --version-code 2 --version-name 1.1
 
 echo "[3/4] javac + d8"
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
@@ -45,7 +45,7 @@ if [ ! -f "$KS" ]; then
     -dname "CN=BtFinder, OU=App, O=Doubao, L=Beijing, C=CN" > /dev/null 2>&1
 fi
 $BT/apksigner sign --ks "$KS" --ks-pass pass:btfinder --key-pass pass:btfinder \
-  --out BtFinder-1.0.apk build/aligned.apk
+  --out BtFinder-1.1.apk build/aligned.apk
 
-echo "done: $(pwd)/BtFinder-1.0.apk"
-ls -lh BtFinder-1.0.apk
+echo "done: $(pwd)/BtFinder-1.1.apk"
+ls -lh BtFinder-1.1.apk
